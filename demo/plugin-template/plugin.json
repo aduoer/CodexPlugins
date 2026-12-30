@@ -1,0 +1,15 @@
+{
+  "id": "my-plugin",
+  "name": "我的插件",
+  "version": "0.1.0",
+  "icon": "✨",
+  "description": "一句话说明这个面板做什么。",
+  "entry": "panel.js",
+  "appearance": {
+    "theme": "dark",
+    "accent": "#38bdf8",
+    "radius": 14,
+    "width": 320
+  },
+  "dataSources": []
+}

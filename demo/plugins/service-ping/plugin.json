@@ -1,0 +1,21 @@
+{
+  "id": "service-ping",
+  "name": "本地服务",
+  "version": "1.0.0",
+  "icon": "📡",
+  "description": "示例插件：通过 dataSources 声明本地 HTTP 服务，由 Node 侧探测后推送到面板。",
+  "entry": "panel.js",
+  "appearance": {
+    "theme": "glass",
+    "accent": "#34d399",
+    "radius": 18,
+    "width": 340
+  },
+  "dataSources": [
+    {
+      "id": "health",
+      "url": "http://127.0.0.1:23101/api/health",
+      "intervalMs": 3000
+    }
+  ]
+}

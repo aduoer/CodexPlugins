@@ -1,0 +1,15 @@
+{
+  "id": "quick-notes",
+  "name": "便签",
+  "version": "1.0.0",
+  "icon": "📝",
+  "description": "示例插件：可编辑便签，用 ctx.storage 存在本机 localStorage，面板为霓虹紫大圆角。",
+  "entry": "panel.js",
+  "appearance": {
+    "theme": "neon",
+    "accent": "#a78bfa",
+    "radius": 22,
+    "width": 330
+  },
+  "dataSources": []
+}

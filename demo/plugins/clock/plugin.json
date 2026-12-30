@@ -1,0 +1,15 @@
+{
+  "id": "clock",
+  "name": "时钟",
+  "version": "1.0.0",
+  "icon": "🕒",
+  "description": "最简洁的示例插件：显示本地时间与日期，面板为深色紧凑卡片。",
+  "entry": "panel.js",
+  "appearance": {
+    "theme": "dark",
+    "accent": "#38bdf8",
+    "radius": 14,
+    "width": 280
+  },
+  "dataSources": []
+}

@@ -1,0 +1,417 @@
+{
+  "startedAt": "2026-12-30T14:26:27.774Z",
+  "node": "v24.13.0",
+  "pageTarget": {
+    "id": "8FF20A4AA8B8D766D31DFE410B3B4034",
+    "title": "ChatGPT",
+    "url": "app://-/index.html?restoreLastRoute=1",
+    "websocket": "ws://127.0.0.1:9333/devtools/page/8FF20A4AA8B8D766D31DFE410B3B4034"
+  },
+  "launch": {
+    "action": "restarted-once",
+    "launchMethod": "direct-spawn",
+    "port": 9333,
+    "version": {
+      "Browser": "Chrome/159.0.8154.113",
+      "File-Path-Style": "windows",
+      "Protocol-Version": "1.3",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "V8-Version": "15.9.128.73",
+      "WebKit-Version": "537.36 (@d5259508ce2741a8a95a777bc5322901f84ffbf2)",
+      "webSocketDebuggerUrl": "ws://127.0.0.1:9333/devtools/browser/325c8277-8394-4e88-84fe-5af487241293"
+    },
+    "restarted": true,
+    "pid": 54836
+  },
+  "probeTargets": [
+    "http://127.0.0.1:23101/api/health",
+    "http://127.0.0.1:23099/"
+  ],
+  "before": {
+    "title": "ChatGPT",
+    "url": "app://-/index.html?restoreLastRoute=1",
+    "readyState": "complete",
+    "bodyChildren": 26,
+    "bodyElementCount": 33,
+    "innerWidth": 813,
+    "innerHeight": 608,
+    "dpr": 1.5,
+    "panelExists": false,
+    "hasPanelApi": false
+  },
+  "addScriptIdentifier": "1",
+  "afterInjectionDom": {
+    "exists": true,
+    "connected": true,
+    "bodyHasNode": true,
+    "parentTag": "BODY",
+    "computedPosition": "fixed",
+    "rect": {
+      "x": 471,
+      "y": 52,
+      "width": 330,
+      "height": 154,
+      "right": 801,
+      "bottom": 206,
+      "viewportWidth": 813,
+      "viewportHeight": 608
+    },
+    "shadowRootMode": "open"
+  },
+  "afterInjectionState": {
+    "version": 1,
+    "injectedAt": 1798640787776,
+    "probes": null,
+    "probeRequestId": 0,
+    "probeRequestedAt": 0,
+    "mountCount": 1,
+    "lastMountAt": 1798640787777,
+    "observerActive": true,
+    "mounted": true,
+    "hostParent": "BODY",
+    "rect": {
+      "x": 471,
+      "y": 52,
+      "width": 330,
+      "height": 154,
+      "right": 801,
+      "bottom": 206,
+      "viewportWidth": 813,
+      "viewportHeight": 608,
+      "position": "fixed",
+      "top": "52px",
+      "rightCss": "12px",
+      "zIndex": "2147483647"
+    },
+    "panelText": "Codex Spike · 悬浮面板 CDP 本地时间 2026-12-30 22:26:27 等待本地服务探测… 立即探测 已注入 · 挂载 #1"
+  },
+  "liveProbe": {
+    "at": 1798640787793,
+    "results": [
+      {
+        "url": "http://127.0.0.1:23101/api/health",
+        "reachable": true,
+        "ok": true,
+        "status": 200,
+        "latencyMs": 3,
+        "checkedAt": "2026-12-30T14:26:27.790Z",
+        "detail": "status=ok version=0.1.0"
+      },
+      {
+        "url": "http://127.0.0.1:23099/",
+        "reachable": false,
+        "ok": false,
+        "status": 0,
+        "latencyMs": 1,
+        "checkedAt": "2026-12-30T14:26:27.791Z",
+        "error": "ECONNREFUSED"
+      }
+    ]
+  },
+  "afterProbeState": {
+    "version": 1,
+    "injectedAt": 1798640787776,
+    "probes": {
+      "at": 1798640787793,
+      "results": [
+        {
+          "url": "http://127.0.0.1:23101/api/health",
+          "reachable": true,
+          "ok": true,
+          "status": 200,
+          "latencyMs": 3,
+          "checkedAt": "2026-12-30T14:26:27.790Z",
+          "detail": "status=ok version=0.1.0"
+        },
+        {
+          "url": "http://127.0.0.1:23099/",
+          "reachable": false,
+          "ok": false,
+          "status": 0,
+          "latencyMs": 1,
+          "checkedAt": "2026-12-30T14:26:27.791Z",
+          "error": "ECONNREFUSED"
+        }
+      ]
+    },
+    "probeRequestId": 0,
+    "probeRequestedAt": 0,
+    "mountCount": 1,
+    "lastMountAt": 1798640787777,
+    "observerActive": true,
+    "mounted": true,
+    "hostParent": "BODY",
+    "rect": {
+      "x": 471,
+      "y": 52,
+      "width": 330,
+      "height": 215,
+      "right": 801,
+      "bottom": 267,
+      "viewportWidth": 813,
+      "viewportHeight": 608,
+      "position": "fixed",
+      "top": "52px",
+      "rightCss": "12px",
+      "zIndex": "2147483647"
+    },
+    "panelText": "Codex Spike · 悬浮面板 CDP 本地时间 2026-12-30 22:26:27 在线 127.0.0.1:23101/api/health 200 · 3 ms · status=ok version=0.1.0 离线 127.0.0.1:23099 ECONNREFUSED 立即探测 数据 22:26:27 · 挂载 #1"
+  },
+  "buttonClick": {
+    "click": {
+      "clicked": true,
+      "labelAfterClick": "探测中…",
+      "disabledAfterClick": true
+    },
+    "probeRequestId": 1,
+    "probeRequestedAt": 1798640788026,
+    "buttonAfterClick": {
+      "label": "探测中…",
+      "disabled": true
+    }
+  },
+  "buttonResponse": {
+    "probeAt": 1798640788098,
+    "buttonAfterResponse": {
+      "label": "立即探测",
+      "disabled": false
+    }
+  },
+  "remount": {
+    "removed": {
+      "removed": true,
+      "parentTag": "BODY",
+      "stillExists": false
+    },
+    "mountCountBefore": 1,
+    "mountCountAfter": 2,
+    "afterDom": {
+      "exists": true,
+      "connected": true,
+      "bodyHasNode": true,
+      "parentTag": "BODY",
+      "computedPosition": "fixed",
+      "rect": {
+        "x": 471,
+        "y": 52,
+        "width": 330,
+        "height": 215,
+        "right": 801,
+        "bottom": 267,
+        "viewportWidth": 813,
+        "viewportHeight": 608
+      },
+      "shadowRootMode": "open"
+    },
+    "observerActive": true
+  },
+  "afterReload": {
+    "injectedAtBefore": 1798640787776,
+    "state": {
+      "version": 1,
+      "injectedAt": 1798640788684,
+      "probes": {
+        "at": 1798640789953,
+        "results": [
+          {
+            "url": "http://127.0.0.1:23101/api/health",
+            "reachable": true,
+            "ok": true,
+            "status": 200,
+            "latencyMs": 1,
+            "checkedAt": "2026-12-30T14:26:29.952Z",
+            "detail": "status=ok version=0.1.0"
+          },
+          {
+            "url": "http://127.0.0.1:23099/",
+            "reachable": false,
+            "ok": false,
+            "status": 0,
+            "latencyMs": 1,
+            "checkedAt": "2026-12-30T14:26:29.952Z",
+            "error": "ECONNREFUSED"
+          }
+        ]
+      },
+      "probeRequestId": 0,
+      "probeRequestedAt": 0,
+      "mountCount": 1,
+      "lastMountAt": 1798640788686,
+      "observerActive": true,
+      "mounted": true,
+      "hostParent": "BODY",
+      "rect": {
+        "x": 471,
+        "y": 52,
+        "width": 330,
+        "height": 215,
+        "right": 801,
+        "bottom": 267,
+        "viewportWidth": 813,
+        "viewportHeight": 608,
+        "position": "fixed",
+        "top": "52px",
+        "rightCss": "12px",
+        "zIndex": "2147483647"
+      },
+      "panelText": "Codex Spike · 悬浮面板 CDP 本地时间 2026-12-30 22:26:29 在线 127.0.0.1:23101/api/health 200 · 1 ms · status=ok version=0.1.0 离线 127.0.0.1:23099 ECONNREFUSED 立即探测 数据 22:26:29 · 挂载 #1"
+    },
+    "dom": {
+      "exists": true,
+      "connected": true,
+      "bodyHasNode": true,
+      "parentTag": "BODY",
+      "computedPosition": "fixed",
+      "rect": {
+        "x": 471,
+        "y": 52,
+        "width": 330,
+        "height": 215,
+        "right": 801,
+        "bottom": 267,
+        "viewportWidth": 813,
+        "viewportHeight": 608
+      },
+      "shadowRootMode": "open"
+    },
+    "probe": {
+      "at": 1798640789953,
+      "results": [
+        {
+          "url": "http://127.0.0.1:23101/api/health",
+          "reachable": true,
+          "ok": true,
+          "status": 200,
+          "latencyMs": 1,
+          "checkedAt": "2026-12-30T14:26:29.952Z",
+          "detail": "status=ok version=0.1.0"
+        },
+        {
+          "url": "http://127.0.0.1:23099/",
+          "reachable": false,
+          "ok": false,
+          "status": 0,
+          "latencyMs": 1,
+          "checkedAt": "2026-12-30T14:26:29.952Z",
+          "error": "ECONNREFUSED"
+        }
+      ]
+    }
+  },
+  "screenshot": {
+    "file": "screenshot.png",
+    "bytes": 8210
+  },
+  "rawProbes": [
+    {
+      "url": "http://127.0.0.1:23101/api/health",
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyExcerpt": "{\"status\":\"ok\",\"service\":\"codex-plugins-spike-local\",\"version\":\"0.1.0\",\"path\":\"/api/health\",\"uptimeMs\":145817,\"timestamp\":\"2026-12-30T14:26:30.093Z\"}"
+    },
+    {
+      "url": "http://127.0.0.1:23099/",
+      "status": 0,
+      "error": "ECONNREFUSED"
+    }
+  ],
+  "checks": [
+    {
+      "name": "注入前页面没有悬浮面板节点",
+      "pass": true,
+      "detail": "panelExists=false, hasPanelApi=false"
+    },
+    {
+      "name": "页面 DOM 可访问（body 存在）",
+      "pass": true,
+      "detail": "bodyChildren=26, readyState=complete"
+    },
+    {
+      "name": "注入后悬浮面板已挂载",
+      "pass": true,
+      "detail": "mountCount=1, observerActive=true"
+    },
+    {
+      "name": "body 中存在 #codex-spike-panel 悬浮节点",
+      "pass": true,
+      "detail": "parentTag=BODY"
+    },
+    {
+      "name": "悬浮节点 computed position = fixed",
+      "pass": true,
+      "detail": "computed=fixed"
+    },
+    {
+      "name": "面板位于右上角",
+      "pass": true,
+      "detail": "rect=(x=471, y=52, w=330, h=154), viewport=813x608, rightGap=12"
+    },
+    {
+      "name": "面板显示本地时间",
+      "pass": true,
+      "detail": "Codex Spike · 悬浮面板 CDP 本地时间 2026-12-30 22:26:27 等待本地服务探测… 立即探测 已注入 · 挂载 #1"
+    },
+    {
+      "name": "MutationObserver 已激活",
+      "pass": true,
+      "detail": "observerActive=true"
+    },
+    {
+      "name": "面板展示的探测数据与 Node 本地服务探测一致",
+      "pass": true,
+      "detail": "online=1, offline=1"
+    },
+    {
+      "name": "面板内部状态与探测 payload 一致",
+      "pass": true,
+      "detail": "panel.at=1798640787793 node.at=1798640787793"
+    },
+    {
+      "name": "点击按钮记录探测请求",
+      "pass": true,
+      "detail": "probeRequestId=1, requestedAt=1798640788026"
+    },
+    {
+      "name": "点击后按钮显示探测中",
+      "pass": true,
+      "detail": "{\"label\":\"探测中…\",\"disabled\":true}"
+    },
+    {
+      "name": "探测结果回填后按钮恢复就绪",
+      "pass": true,
+      "detail": "probeAt=1798640788098, requestedAt=1798640788026, button={\"label\":\"立即探测\",\"disabled\":false}"
+    },
+    {
+      "name": "节点被移除后 MutationObserver 自动重新挂载",
+      "pass": true,
+      "detail": "mountCount 1 -> 2"
+    },
+    {
+      "name": "刷新后新文档自动重注入并仍在 body 中",
+      "pass": true,
+      "detail": "injectedAt 1798640787776 -> 1798640788684"
+    },
+    {
+      "name": "刷新后 injectedAt 更新（确为新文档脚本注入）",
+      "pass": true,
+      "detail": "1798640787776 < 1798640788684"
+    },
+    {
+      "name": "刷新后面板仍在右上角且 position:fixed",
+      "pass": true,
+      "detail": "{\"x\":471,\"y\":52,\"width\":330,\"height\":215,\"right\":801,\"bottom\":267,\"viewportWidth\":813,\"viewportHeight\":608}"
+    },
+    {
+      "name": "刷新后面板仍展示本地服务探测数据",
+      "pass": true,
+      "detail": "online=1, offline=1"
+    },
+    {
+      "name": "刷新后 MutationObserver 仍激活",
+      "pass": true,
+      "detail": "observerActive=true"
+    }
+  ],
+  "finishedAt": "2026-12-30T14:26:30.094Z",
+  "result": "PASS"
+}

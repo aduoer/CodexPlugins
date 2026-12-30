@@ -1,0 +1,13 @@
+[
+  {
+    "url": "http://127.0.0.1:23001/api/health",
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "bodyExcerpt": "{\"status\":\"ok\",\"timestamp\":\"2026-12-30T14:15:15.202Z\",\"name\":\"DESKTOP-GI5TFTT\",\"deviceId\":\"78c27844-808b-4e49-8a6e-9850126bb51a\",\"version\":\"0.4.3205\",\"goVersion\":\"0.4.3205\"}"
+  },
+  {
+    "url": "http://127.0.0.1:23099/",
+    "status": 0,
+    "error": "ECONNREFUSED"
+  }
+]

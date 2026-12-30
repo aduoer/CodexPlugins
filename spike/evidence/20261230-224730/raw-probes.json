@@ -1,0 +1,13 @@
+[
+  {
+    "url": "http://127.0.0.1:23101/api/health",
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "bodyExcerpt": "{\"status\":\"ok\",\"service\":\"codex-plugins-spike-local\",\"version\":\"0.1.0\",\"path\":\"/api/health\",\"uptimeMs\":7621,\"timestamp\":\"2026-12-30T14:47:37.211Z\"}"
+  },
+  {
+    "url": "http://127.0.0.1:23099/",
+    "status": 0,
+    "error": "ECONNREFUSED"
+  }
+]

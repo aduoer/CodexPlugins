@@ -1,0 +1,14 @@
+{
+  "name": "codex-cdp-spike",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal CDP-injection floating panel spike for Codex Desktop (zero dependencies, Node >= 22).",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node cdp-inject.mjs",
+    "verify": "node cdp-inject.mjs --verify"
+  }
+}
