@@ -93,7 +93,7 @@ demo/
 | `id` | ✅ | 字母数字短横线，必须与 `registerPlugin` 里的 `id` 一致 |
 | `entry` | | 入口 JS，默认 `panel.js` |
 | `name` / `icon` / `description` / `version` | | 元数据和列表展示 |
-| `appearance` | | 面板外观（见下表，enabled 以插件入口里 `registerPlugin` 的为准，这里做说明用） |
+| `appearance` | | 面板外观（见下表；实际生效值取插件入口里 `registerPlugin` 的 `appearance`，这里仅作说明/元数据） |
 | `dataSources` | | 要 Node 侧探测的本地 HTTP 地址：`[{ "id": "health", "url": "http://127.0.0.1:23101/api/health", "intervalMs": 3000 }]` |
 
 `appearance` 可用字段：`theme`（`dark` / `light` / `glass` / `neon`）、`accent`、`radius`、`width`、`height`、`font`、`background`、`foreground`、`border`、`shadow`。切换标签时宿主把当前插件的外观应用到整个面板壳上。
