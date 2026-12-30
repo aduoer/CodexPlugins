@@ -1,0 +1,21 @@
+{
+  "id": "mcp-panel",
+  "name": "MCP 面板",
+  "version": "1.0.0",
+  "icon": "🖼️",
+  "description": "示例插件：plugin.json 的 ui 段声明由本地 HTTP 服务提供的面板页面（ui.type = url）。无 CSP 时 iframe 直连，被 CSP 拦截时由 Node 侧代理抓取 HTML 以 srcdoc 回退。",
+  "entry": "panel.js",
+  "appearance": {
+    "theme": "glass",
+    "accent": "#f59e0b",
+    "radius": 14,
+    "width": 420
+  },
+  "ui": {
+    "type": "url",
+    "url": "http://127.0.0.1:23102/panel",
+    "mode": "auto",
+    "title": "MCP 服务面板",
+    "height": 300
+  }
+}

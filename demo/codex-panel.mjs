@@ -7,8 +7,12 @@
 //    不启动/不重启应用）。
 // 2) 扫描 --plugin-dir 下的插件，把 host.js + 各插件入口拼成一个脚本，经 CDP
 //    Page.addScriptToEvaluateOnNewDocument（刷新自动重注入）+ Runtime.evaluate（立即注入）。
-// 3) 守护循环：按每个插件 plugin.json 里 dataSources 的 url/intervalMs 从 Node 侧探测
-//    （页面 CSP 禁页面内 fetch），再把结果 push 回面板。
+// 3) 守护循环：
+//    - HTTP/MCP 服务 dataSources：Node 侧按声明轮询/拉取服务并 pushData 回面板；
+//      probe dataSources 沿用原探测逻辑（页面 CSP 禁页面内 fetch）。
+//    - 请求桥：drain 面板 ctx.service.* 排队的请求，Node 侧 fetch 后 resolveRequest 回面板。
+//    - URL 面板：CSP 拦截 iframe 时，Node 侧代理抓取 ui.url 的 HTML 交给 host srcdoc 渲染。
+//    - 全部能力也能在 node demo/dist/CodexPlugins.exe 中直接运行（node demo/build-exe.mjs 构建）。
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +21,12 @@ import { evaluate, waitFor } from '../spike/cdp-utils.mjs';
 import { DEFAULT_CDP_PORT, ensureCodexWithCdp, waitForPageTarget } from '../spike/codex-launcher.mjs';
 import { probeTargets } from '../spike/probe.mjs';
 import {
-  DEFAULT_PLUGINS_DIR,
   buildBundle,
   collectDataSources,
   discoverPlugins,
   summarizePlugins,
 } from './loader.mjs';
+import { drainBridgeOnce, fetchServiceDataSource, handleBridgeRequests } from './service-runtime.mjs';
 
 const PANEL_API = '__codexPluginsPanel';
 
@@ -30,27 +34,31 @@ const HELP = `CodexPlugins 插件面板 Demo
 
 用法:
   node demo/codex-panel.mjs [选项]
+  demo/dist/CodexPlugins.exe [选项]     # 编译后的单文件 EXE，参数完全相同
 
 选项:
   --port <n>             CDP 远程调试端口，默认 ${DEFAULT_CDP_PORT}
-  --plugin-dir <dir>     插件目录，默认 demo/plugins
+  --plugin-dir <dir>     插件目录，默认 demo/plugins（EXE 默认用内嵌插件）
   --attach               只连接已在监听端口的客户端（不启动/不重启），适合对接 headless Chrome 测试
   --no-restart           Codex 正在运行但没开调试端口时，不结束重启（直接报错）
   --interval-ms <n>      没有做 dataSources 的插件时守护循环的读状态间隔，默认 3000
-  --once                 注入一次并推送一次探测结果后退出（调试/验证用）
+  --once                 注入一次、推送一次数据并处理一次请求桥后退出（调试/验证用）
   --quiet                少打日志
   -h, --help             显示帮助
 
 示例:
   node demo/local-service.mjs            # 终端 A：起一个 127.0.0.1:23101 的本地服务
+  node demo/mcp-http-service.mjs         # 终端 A'：起 MCP HTTP 示例服务 127.0.0.1:23102
   node demo/codex-panel.mjs              # 终端 B：启动/附着 Codex 并注入插件面板
   node demo/codex-panel.mjs --attach --port 9334 --once   # 附着已有 CDP 端口，注入一次退出
+  node demo/new-plugin.mjs my-plugin --service http://127.0.0.1:23102   # 脚手架生成插件
+  node demo/build-exe.mjs                # 打包成 demo/dist/CodexPlugins.exe
 `;
 
 function parseArgs(argv) {
   const opts = {
     port: DEFAULT_CDP_PORT,
-    pluginDir: DEFAULT_PLUGINS_DIR,
+    pluginDir: null,
     attach: false,
     restartIfRunning: true,
     intervalMs: 3000,
@@ -130,6 +138,7 @@ const STATE_EXPR = `(() => {
     plugins: s.plugins,
     paneCount: s.paneCount,
     requests: s.requests,
+    bridge: s.bridge,
     errors: s.errors.length,
   };
 })()`;
@@ -154,19 +163,24 @@ async function waitForPanel(client, expectedIds, timeoutMs = 5000) {
   return state;
 }
 
-async function pushProbe(client, ds, log) {
-  const payload = await probeTargets([ds.url]);
-  const result = payload.results[0];
+// Pull one dataSource. service kind -> fetch the declared HTTP/MCP service and reuse
+// the same pushData path; probe kind -> legacy probeTargets URL probe.
+async function pushDataSource(client, ds, log) {
+  const result =
+    ds.kind === 'service'
+      ? await fetchServiceDataSource(ds, { timeoutMs: 8000 })
+      : (await probeTargets([ds.url])).results[0];
   await evaluate(
     client,
     `window.${PANEL_API}.pushData(${safeJson(ds.pluginId)}, ${safeJson(ds.id)}, ${safeJson(result)})`
   );
-  log(`探测 ${ds.pluginId}/${formatResult(ds, result)}`);
+  const verb = ds.kind === 'service' ? (ds.method || 'GET') + ' 服务' : '探测';
+  log(`${verb} ${ds.pluginId}/${formatResult(ds, result)}`);
   return result;
 }
 
-async function runSupervisor(client, dataSources, log) {
-  log(`进入守护循环：${dataSources.length} 个 dataSource，点击插件「立即探测」会立刻重测；Ctrl+C 退出`);
+async function runSupervisor(client, plugins, dataSources, log) {
+  log(`进入守护循环：${dataSources.length} 个 dataSource + 请求桥；点击插件「立即探测」会立刻重测；Ctrl+C 退出`);
   const lastAt = new Map();
   const lastReq = new Map();
   let stopping = false;
@@ -183,6 +197,7 @@ async function runSupervisor(client, dataSources, log) {
 
   while (!stopping && !client.closed) {
     try {
+      await handleBridgeRequests(client, plugins, { log });
       const s = await evaluate(client, STATE_EXPR);
       if (s) {
         for (const ds of dataSources) {
@@ -195,7 +210,7 @@ async function runSupervisor(client, dataSources, log) {
             lastReq.set(key, req);
             lastAt.set(key, Date.now());
             if (requested) log(`插件 ${ds.pluginId} 请求立即探测 ${ds.id} (#${req})`);
-            await pushProbe(client, ds, log);
+            await pushDataSource(client, ds, log);
           }
         }
       }
@@ -209,18 +224,17 @@ async function runSupervisor(client, dataSources, log) {
   log('守护循环已停止');
 }
 
-async function main() {
+export async function runCli(argv = process.argv.slice(2)) {
   let opts;
   try {
-    opts = parseArgs(process.argv.slice(2));
+    opts = parseArgs(argv);
   } catch (err) {
     console.error(`参数错误: ${err.message}`);
-    process.exitCode = 2;
-    return;
+    return 2;
   }
   if (opts.help) {
     process.stdout.write(HELP);
-    return;
+    return 0;
   }
 
   const log = (line) => {
@@ -230,13 +244,17 @@ async function main() {
 
   let client = null;
   try {
-    const plugins = discoverPlugins(opts.pluginDir);
-    if (plugins.length === 0) throw new Error(`插件目录没有插件: ${opts.pluginDir}`);
+    const plugins = opts.pluginDir ? discoverPlugins(opts.pluginDir) : discoverPlugins();
+    if (plugins.length === 0) throw new Error(`插件目录没有插件: ${opts.pluginDir || 'demo/plugins'}`);
     const dataSources = collectDataSources(plugins);
     const bundleSource = buildBundle(plugins);
     log(`发现 ${plugins.length} 个插件: ${plugins.map((p) => p.id).join(', ')}（bundle ${bundleSource.length}B）`);
     for (const s of summarizePlugins(plugins)) {
-      log(`  - ${s.icon} ${s.id} (${s.name} v${s.version})${s.dataSources.length ? ' dataSources=' + s.dataSources.join('; ') : ''}`);
+      const extras = [];
+      if (s.dataSources.length) extras.push('dataSources=' + s.dataSources.join('; '));
+      if (s.service) extras.push(`service=${s.service.baseUrl}`);
+      if (s.ui) extras.push(`ui=${s.ui.url} (${s.ui.mode})`);
+      log(`  - ${s.icon} ${s.id} (${s.name} v${s.version})${extras.length ? ' ' + extras.join(' ') : ''}`);
     }
 
     if (opts.attach) {
@@ -257,20 +275,22 @@ async function main() {
     const state = await waitForPanel(client, plugins.map((p) => p.id));
     log(`面板已挂载: mountCount=${state.mountCount}, activeId=${state.activeId}, 注册插件=[${state.plugins.join(', ')}]`);
 
-    // 首轮探测：立刻给所有 dataSources 推一份数据，不等 intervalMs。
+    // 首轮拉取：立刻给所有 dataSources 推一份数据，不等 intervalMs。
     for (const ds of dataSources) {
-      await pushProbe(client, ds, log);
+      await pushDataSource(client, ds, log);
     }
 
     if (opts.once) {
+      const drained = await drainBridgeOnce(client, plugins, { log });
       const fin = await evaluate(client, STATE_EXPR);
-      console.log(JSON.stringify({ ok: true, port: opts.port, state: fin }, null, 2));
-      return;
+      console.log(JSON.stringify({ ok: true, port: opts.port, bridgeHandled: drained, state: fin }, null, 2));
+      return 0;
     }
-    await runSupervisor(client, dataSources, log);
+    await runSupervisor(client, plugins, dataSources, log);
+    return 0;
   } catch (err) {
     console.error(`[${stamp()}] 错误: ${err.message}`);
-    process.exitCode = 1;
+    return 1;
   } finally {
     if (client) {
       try {
@@ -284,8 +304,13 @@ async function main() {
 
 const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isEntry) {
-  main().catch((err) => {
-    console.error(`未捕获错误: ${err.stack || err.message}`);
-    process.exitCode = 1;
-  });
+  runCli().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (err) => {
+      console.error(`未捕获错误: ${err.stack || err.message}`);
+      process.exitCode = 1;
+    }
+  );
 }

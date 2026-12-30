@@ -3,7 +3,13 @@
 //
 // 第三方插件只要在宿主脚本之后执行，并调用：
 //   window.__codexPluginsPanel.registerPlugin({ id, name, icon, appearance, css, html, onMount })
-// 即可在右下角悬浮面板上增加一个自己的标签页，并自定义面板的主题色/圆角/宽度/字体。
+// 即可在悬浮面板上增加一个自己的标签页，并自定义面板的主题色/圆角/宽度/字体。
+// 可选能力（见 demo/README.md）：
+//   - configurePlugin(id, { service, ui })：由 loader 从 plugin.json 注入服务配置
+//   - ctx.service.fetch/get/post：把 HTTP 请求排入队列，由 Node 侧代发（绕过页面 CSP）
+//   - def.ui = { type: "url", url, mode, sandbox, title, height }：用 iframe 展示 HTTP 服务面板，
+//     被 CSP frame-src 拦截时自动回退到 Node 代理抓 HTML + srcdoc 渲染
+//   - 面板可按住标题栏/空白处拖动，位置保存在 localStorage，收起为悬浮球后沿用该位置
 (function () {
   'use strict';
 
@@ -13,6 +19,10 @@
   var HOST_ID = 'codex-plugins-panel';
   var API = '__codexPluginsPanel';
   var VERSION = 1;
+  var POS_STORAGE_KEY = 'codexPlugins:host:position';
+  var DEFAULT_TOP = 52;
+  var DEFAULT_RIGHT = 12;
+  var DEFAULT_TIMEOUT_MS = 10000;
 
   // Re-injection guard: same version already loaded -> just make sure it's on screen.
   if (window[API] && window[API].version === VERSION) {
@@ -54,9 +64,32 @@
   var plugins = new Map(); // id -> definition
   var order = []; // registration order
   var activeId = null;
+  var pluginConfigs = new Map(); // id -> { service, ui } from configurePlugin
   var dataStore = new Map(); // pluginId -> { dataId -> payload }
   var dataListeners = []; // { pluginId, dataId, cb }
   var requests = {}; // "pluginId/dataId" -> request counter (read by Node supervisor)
+
+  // HTTP 服务请求桥：插件在面板里调用 ctx.service.*，请求进入 pendingRequests 队列，
+  // Node 侧 drainRequests() 取出代发后调用 resolveRequest(requestId, payload) 回填。
+  var pendingRequests = [];
+  var inflightRequests = new Map(); // requestId -> { requestId, pluginId, resolve, reject, timer }
+  var requestSeq = 0;
+  var bridgeStats = { queued: 0, resolved: 0, failed: 0, lastError: null };
+
+  // URL 面板状态 / frame 消息 / CSP 违规记录
+  var frameListeners = []; // { pluginId, cb }
+  var frameMessages = [];
+  var uiStates = {}; // pluginId -> 状态快照
+  var uiRefs = {}; // pluginId -> { iframe, statusEl, paneEl, url, proxying }
+  var violations = [];
+
+  // 拖动状态
+  var pos = null; // { left, top }；null 表示默认右上角锚点
+  var posSource = 'default';
+  var dragInfo = { count: 0, active: false, lastDx: 0, lastDy: 0 };
+  var drag = null;
+  var suppressClickUntil = 0;
+  var windowBound = false;
 
   var state = {
     mountCount: 0,
@@ -88,7 +121,8 @@
     '}',
     '.cp-shell[data-theme="glass"] .cp-window { backdrop-filter: blur(18px) saturate(1.35); -webkit-backdrop-filter: blur(18px) saturate(1.35); }',
     '.cp-launcher {',
-    '  pointer-events: auto; position: absolute; top: 0; right: 0; cursor: pointer;',
+    '  pointer-events: auto; position: fixed; top: var(--cp-pos-top, 52px);',
+    '  left: var(--cp-pos-left, auto); right: var(--cp-pos-right, 12px); cursor: pointer;',
     '  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;',
     '  background: var(--cp-bg); color: var(--cp-fg); border: 1px solid var(--cp-border);',
     '  border-radius: 999px; box-shadow: var(--cp-shadow); font: 600 12px/1 var(--cp-font);',
@@ -101,8 +135,10 @@
     '  max-height: 70vh; display: flex; flex-direction: column;',
     '  background: var(--cp-bg); color: var(--cp-fg); border: 1px solid var(--cp-border);',
     '  border-radius: var(--cp-radius); box-shadow: var(--cp-shadow);',
-    '  overflow: hidden; user-select: none; -webkit-user-select: none;',
+    '  overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none;',
     '}',
+    '.cp-shell.cp-dragging .cp-window { cursor: grabbing; }',
+    '.cp-shell.cp-dragging .cp-plugin-root { user-select: none !important; -webkit-user-select: none !important; }',
     '.cp-shell.cp-minimized .cp-window { display: none; }',
     '.cp-shell:not(.cp-minimized) .cp-launcher { display: none; }',
     '.cp-titlebar {',
@@ -136,6 +172,16 @@
     '.cp-pane { display: block; }',
     '.cp-pane:not(.cp-active) { display: none; }',
     '.cp-error { font: 11px/1.4 var(--cp-font); color: #fca5a5; padding: 6px 8px; border-radius: 8px; background: rgba(239,68,68,.16); }',
+    '.cp-url-pane {',
+    '  display: flex; flex-direction: column; margin-top: 8px; border-radius: 10px; overflow: hidden;',
+    '  border: 1px solid var(--cp-border, rgba(148,163,184,.35)); background: rgba(0,0,0,.18);',
+    '}',
+    '.cp-ui-status {',
+    '  font: 11px/1.3 var(--cp-font, sans-serif); padding: 5px 8px; color: var(--cp-muted, #94a3b8);',
+    '  border-bottom: 1px solid var(--cp-border, rgba(148,163,184,.35));',
+    '}',
+    '.cp-ui-frame-wrap { position: relative; flex: 1 1 auto; min-height: 0; }',
+    '.cp-ui-iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }',
   ].join('\n');
 
   // Base styles applied inside every plugin's own shadow root, then plugin css appends.
@@ -158,12 +204,192 @@
     if (state.errors.length > 20) state.errors.shift();
   }
 
+  // ---- 服务配置：configurePlugin 合并进注册定义（定义里的字段优先） ----
+  function mergeDef(def, cfg) {
+    if (!cfg) return def;
+    var out = Object.assign({}, def);
+    if (cfg.service || def.service) out.service = Object.assign({}, cfg.service || {}, def.service || {});
+    if (cfg.ui || def.ui) out.ui = Object.assign({}, cfg.ui || {}, def.ui || {});
+    return out;
+  }
+
+  function configurePlugin(pluginId, config) {
+    if (typeof pluginId !== 'string' || !pluginId) throw new Error('configurePlugin: 需要 pluginId');
+    if (!config || typeof config !== 'object') throw new Error('configurePlugin: 需要配置对象');
+    var prev = pluginConfigs.get(pluginId) || {};
+    var next = {};
+    if (config.service || prev.service) next.service = Object.assign({}, prev.service || {}, config.service || {});
+    if (config.ui || prev.ui) next.ui = Object.assign({}, prev.ui || {}, config.ui || {});
+    pluginConfigs.set(pluginId, next);
+    var def = plugins.get(pluginId);
+    if (def) {
+      var hadUi = !!(def.ui && def.ui.type === 'url');
+      var merged = mergeDef(def, next);
+      plugins.set(pluginId, merged);
+      if (pluginId === activeId && shellEl && (!hadUi || !(merged.ui && merged.ui.type === 'url'))) {
+        // 已激活插件的 UI 配置变了：重建它的 pane，让 URL 面板生效
+        if (activePane && activePane.pluginId === pluginId) {
+          if (typeof activePane.cleanup === 'function') {
+            try { activePane.cleanup(); } catch (err) { recordError(pluginId, err); }
+          }
+          if (activePane.el && activePane.el.parentNode) activePane.el.parentNode.removeChild(activePane.el);
+          activePane = null;
+        }
+        if (state.open) ensurePane(pluginId);
+      }
+    }
+    return true;
+  }
+
+  // ---- 请求桥（host 侧队列） ----
+  function makeBridgeError(code, message) {
+    var err = new Error(message || code);
+    err.code = code;
+    return err;
+  }
+
+  function enqueueRequest(pluginId, req, timeoutMs) {
+    var requestId = 'req-' + (++requestSeq);
+    var ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
+    pendingRequests.push({
+      requestId: requestId,
+      pluginId: pluginId,
+      kind: req.kind || 'fetch',
+      method: req.method || 'GET',
+      path: typeof req.path === 'string' ? req.path : '/',
+      url: req.url || null,
+      headers: req.headers || null,
+      body: req.body === undefined ? null : req.body,
+      requestedAt: now(),
+      timeoutMs: ms,
+    });
+    bridgeStats.queued += 1;
+    return new Promise(function (resolve, reject) {
+      var rec = {
+        requestId: requestId,
+        pluginId: pluginId,
+        resolve: resolve,
+        reject: reject,
+        timer: setTimeout(function () {
+          if (!inflightRequests.has(requestId)) return;
+          inflightRequests.delete(requestId);
+          bridgeStats.failed += 1;
+          bridgeStats.lastError = {
+            requestId: requestId, pluginId: pluginId, code: 'TIMEOUT',
+            error: '请求超时 (' + ms + 'ms)', at: now(),
+          };
+          reject(makeBridgeError('TIMEOUT', '请求超时 (' + ms + 'ms): ' + (req.method || 'GET') + ' ' + (req.path || '/')));
+        }, ms),
+      };
+      inflightRequests.set(requestId, rec);
+    });
+  }
+
+  function drainRequests() {
+    if (!pendingRequests.length) return [];
+    var out = pendingRequests.slice();
+    pendingRequests = [];
+    return out;
+  }
+
+  function resolveRequest(requestId, payload) {
+    var rec = inflightRequests.get(requestId);
+    if (!rec) return false;
+    inflightRequests.delete(requestId);
+    clearTimeout(rec.timer);
+    if (payload && payload.ok) {
+      bridgeStats.resolved += 1;
+      rec.resolve(payload.response === undefined ? payload : payload.response);
+      return true;
+    }
+    var code = (payload && payload.code) || 'REQUEST_FAILED';
+    var message = (payload && payload.error) || '请求失败';
+    bridgeStats.failed += 1;
+    bridgeStats.lastError = { requestId: requestId, pluginId: rec.pluginId, code: code, error: message, at: now() };
+    rec.reject(makeBridgeError(code, message));
+    return true;
+  }
+
+  function makeServiceCtx(pluginId) {
+    var def = plugins.get(pluginId) || {};
+    var cfg = def.service || {};
+    var baseUrl = typeof cfg.baseUrl === 'string' ? cfg.baseUrl : '';
+    var defaultTimeout = Number.isFinite(cfg.timeoutMs) ? cfg.timeoutMs : DEFAULT_TIMEOUT_MS;
+
+    function call(method, path, body, opts) {
+      opts = opts || {};
+      if (!baseUrl) {
+        return Promise.reject(makeBridgeError('NO_SERVICE', '插件未声明 service.baseUrl（plugin.json 的 service 段）'));
+      }
+      if (typeof path !== 'string' || !path || path.charAt(0) !== '/' || path.slice(0, 2) === '//') {
+        return Promise.reject(makeBridgeError('BAD_PATH', 'service 请求 path 必须以 / 开头: ' + String(path)));
+      }
+      var timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : defaultTimeout;
+      return enqueueRequest(pluginId, {
+        kind: 'fetch',
+        method: method,
+        path: path,
+        headers: opts.headers || null,
+        body: body === undefined ? null : body,
+      }, timeoutMs);
+    }
+
+    return {
+      baseUrl: baseUrl,
+      fetch: function (path, opts) {
+        opts = opts || {};
+        var method = String(opts.method || 'GET').toUpperCase();
+        return call(method, path, opts.body, opts);
+      },
+      get: function (path, opts) {
+        return call('GET', path, null, opts || {});
+      },
+      post: function (path, body, opts) {
+        return call('POST', path, body === undefined ? null : body, opts || {});
+      },
+    };
+  }
+
+  function addFrameListener(pluginId, cb) {
+    if (typeof cb !== 'function') throw new Error('onFrameMessage: 需要回调函数');
+    var rec = { pluginId: pluginId, cb: cb };
+    frameListeners.push(rec);
+    return function () {
+      var i = frameListeners.indexOf(rec);
+      if (i >= 0) frameListeners.splice(i, 1);
+    };
+  }
+
+  function onWindowMessage(event) {
+    var data = event && event.data;
+    if (!data || typeof data !== 'object' || data.__codexPluginFrame !== true) return;
+    var rec = {
+      pluginId: typeof data.pluginId === 'string' ? data.pluginId : null,
+      type: typeof data.type === 'string' ? data.type : 'message',
+      at: now(),
+      origin: event.origin || '',
+    };
+    frameMessages.push(rec);
+    if (frameMessages.length > 50) frameMessages.shift();
+    var snapshot = frameListeners.slice();
+    for (var i = 0; i < snapshot.length; i++) {
+      var l = snapshot[i];
+      if (rec.pluginId && l.pluginId !== rec.pluginId) continue;
+      try {
+        l.cb(Object.assign({ pluginId: rec.pluginId, type: rec.type, origin: rec.origin, data: data }, {}));
+      } catch (err) {
+        recordError(l.pluginId, err);
+      }
+    }
+  }
+
   function registerPlugin(def) {
     if (!def || typeof def !== 'object') throw new Error('registerPlugin: 需要插件定义对象');
     if (typeof def.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/i.test(def.id)) {
       throw new Error('registerPlugin: id 必须是字母数字短横线（1-40 字符）');
     }
     if (plugins.has(def.id)) return false; // 同 id 只注册一次（刷新重注入是幂等的）
+    if (pluginConfigs.has(def.id)) def = mergeDef(def, pluginConfigs.get(def.id));
     plugins.set(def.id, def);
     order.push(def.id);
     if (!activeId) activeId = def.id;
@@ -196,6 +422,10 @@
         requests[key] = (requests[key] || 0) + 1;
         return requests[key];
       },
+      onFrameMessage: function (cb) {
+        return addFrameListener(pluginId, cb);
+      },
+      service: makeServiceCtx(pluginId),
       storage: {
         get: function (key, fallback) {
           try {
@@ -333,10 +563,166 @@
       root.innerHTML = '<div class="cp-error">插件 onMount 失败: ' + escapeHtml(String(err && err.message || err)) + '</div>';
       cleanup = null;
     }
+    if (def.ui && def.ui.type === 'url') setupUrlPane(pluginId, root, def);
     pane.__cpCleanup = cleanup;
     bodyEl.appendChild(pane);
     activePane = { pluginId: pluginId, el: pane, cleanup: cleanup };
     return activePane;
+  }
+
+  // ---- URL 面板：iframe 直连，CSP frame-src 拦截 -> Node 代理抓 HTML -> srcdoc ----
+  function parseUrlPath(url) {
+    try {
+      var u = new URL(url);
+      return u.pathname + u.search;
+    } catch (e) {
+      return '/';
+    }
+  }
+
+  function uiStatusText(s) {
+    if (s.appliedMode === 'error') return '面板加载失败: ' + (s.error || 'unknown');
+    if (s.status === 'loaded' && s.loaded) {
+      if (s.appliedMode === 'srcdoc') return '已通过 Node 代理加载（srcdoc 回退）' + (s.fallbackReason ? ' · ' + s.fallbackReason : '');
+      return '已加载 ' + s.url;
+    }
+    if (s.appliedMode === 'srcdoc-loading') return 'CSP 拦截 iframe，正在通过 Node 代理解析… · ' + (s.fallbackReason || '');
+    return '正在加载 ' + s.url + '…';
+  }
+
+  function markUi(pluginId, patch) {
+    var st = uiStates[pluginId];
+    if (!st) return;
+    Object.assign(st, patch, { at: now() });
+    var ref = uiRefs[pluginId];
+    if (ref && ref.statusEl) ref.statusEl.textContent = uiStatusText(st);
+  }
+
+  function proxyUrlPane(pluginId, reason) {
+    var ref = uiRefs[pluginId];
+    if (!ref || ref.proxying) return;
+    ref.proxying = true;
+    var def = plugins.get(pluginId) || {};
+    var timeoutMs = def.service && Number.isFinite(def.service.timeoutMs) ? def.service.timeoutMs : DEFAULT_TIMEOUT_MS;
+    markUi(pluginId, { fallbackReason: reason, appliedMode: 'srcdoc-loading', status: 'loading', error: null, loaded: false });
+    enqueueRequest(pluginId, {
+      kind: 'ui-html',
+      method: 'GET',
+      path: parseUrlPath(ref.url),
+      url: ref.url,
+    }, timeoutMs).then(function (resp) {
+      ref.proxying = false;
+      if (!resp || (resp.status && resp.status >= 400)) {
+        markUi(pluginId, {
+          appliedMode: 'error', status: 'error', loaded: false,
+          error: 'HTTP ' + ((resp && resp.status) || 0),
+        });
+        return;
+      }
+      var html = typeof resp.html === 'string' ? resp.html : '';
+      ref.iframe.removeAttribute('src');
+      ref.iframe.srcdoc = html;
+      markUi(pluginId, { appliedMode: 'srcdoc', status: 'loaded', loaded: true, error: null });
+    }, function (err) {
+      ref.proxying = false;
+      var code = err && err.code ? err.code + ': ' : '';
+      markUi(pluginId, {
+        appliedMode: 'error', status: 'error', loaded: false,
+        error: code + String((err && err.message) || err),
+      });
+    });
+  }
+
+  function setupUrlPane(pluginId, root, def) {
+    var ui = def.ui;
+    if (!ui || ui.type !== 'url') return;
+    var paneEl = document.createElement('div');
+    paneEl.className = 'cp-url-pane';
+    paneEl.dataset.role = 'url-pane';
+    paneEl.style.height = (ui.height || 300) + 'px';
+    var statusEl = document.createElement('div');
+    statusEl.className = 'cp-ui-status';
+    statusEl.dataset.role = 'ui-status';
+    var wrap = document.createElement('div');
+    wrap.className = 'cp-ui-frame-wrap';
+    var iframe = document.createElement('iframe');
+    iframe.className = 'cp-ui-iframe';
+    iframe.dataset.role = 'url-iframe';
+    iframe.title = ui.title || 'URL 面板';
+    if (ui.sandbox) iframe.setAttribute('sandbox', ui.sandbox);
+    wrap.appendChild(iframe);
+    paneEl.appendChild(statusEl);
+    paneEl.appendChild(wrap);
+    root.appendChild(paneEl);
+
+    var st = {
+      url: ui.url,
+      requestedMode: ui.mode || 'auto',
+      appliedMode: 'loading',
+      status: 'loading',
+      error: null,
+      fallbackReason: null,
+      loaded: false,
+      violations: 0,
+      at: now(),
+    };
+    uiStates[pluginId] = st;
+    var ref = { iframe: iframe, statusEl: statusEl, paneEl: paneEl, url: ui.url, proxying: false };
+    uiRefs[pluginId] = ref;
+    statusEl.textContent = uiStatusText(st);
+
+    iframe.addEventListener('load', function () {
+      if (ref.proxying) return;
+      if (st.appliedMode === 'iframe' && !st.loaded) {
+        markUi(pluginId, { loaded: true, status: 'loaded' });
+      }
+    });
+    iframe.addEventListener('error', function () {
+      if (st.appliedMode !== 'iframe' && st.appliedMode !== 'loading') return;
+      markUi(pluginId, { appliedMode: 'error', status: 'error', loaded: false, error: 'iframe 加载失败' });
+    });
+
+    if (st.requestedMode === 'srcdoc') {
+      proxyUrlPane(pluginId, 'mode=srcdoc');
+    } else {
+      markUi(pluginId, { appliedMode: 'iframe' });
+      iframe.src = ui.url;
+    }
+  }
+
+  function urlMatchesBlocked(blocked, url) {
+    if (!blocked) return false;
+    if (blocked === url) return true;
+    try {
+      var b = new URL(blocked);
+      var u = new URL(url);
+      return b.origin === u.origin;
+    } catch (e) {
+      return url.indexOf(blocked) === 0 || blocked.indexOf(url) === 0;
+    }
+  }
+
+  function onCspViolation(ev) {
+    var directive = String(ev.effectiveDirective || ev.violatedDirective || '');
+    if (!/^(frame-src|child-src|default-src)$/.test(directive)) return;
+    var blocked = String(ev.blockedURI || '');
+    violations.push({
+      directive: directive,
+      blocked: blocked,
+      at: now(),
+      source: String(ev.sourceFile || ''),
+      line: ev.lineNumber || 0,
+    });
+    if (violations.length > 40) violations.shift();
+    Object.keys(uiRefs).forEach(function (pid) {
+      var ref = uiRefs[pid];
+      var st = uiStates[pid];
+      if (!ref || !st || ref.proxying) return;
+      if (!urlMatchesBlocked(blocked, ref.url)) return;
+      if (st.appliedMode !== 'iframe' && st.appliedMode !== 'loading') return;
+      st.violations = (st.violations || 0) + 1;
+      proxyUrlPane(pid, 'CSP ' + directive + ' 拦截 ' + (blocked || ref.url));
+    });
   }
 
   function select(pluginId) {
@@ -358,6 +744,203 @@
     if (shellEl) shellEl.classList.toggle('cp-minimized', state.minimized);
   }
 
+  // ---- 拖动：pointer events，按住标题栏或空白处；位置持久化 + 视口 clamp ----
+  function readSavedPos() {
+    try {
+      var raw = window.localStorage.getItem(POS_STORAGE_KEY);
+      if (!raw) return null;
+      var v = JSON.parse(raw);
+      if (v && typeof v.left === 'number' && typeof v.top === 'number' && isFinite(v.left) && isFinite(v.top)) {
+        return { left: Math.round(v.left), top: Math.round(v.top) };
+      }
+    } catch (e) {
+      // ignore
+    }
+    return null;
+  }
+
+  function savePos(p) {
+    try {
+      window.localStorage.setItem(POS_STORAGE_KEY, JSON.stringify({ left: Math.round(p.left), top: Math.round(p.top) }));
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function measureCurrentSize() {
+    if (!shellEl) return { w: 320, h: 60 };
+    var target = !state.minimized
+      ? shellEl.querySelector('.cp-window') || shellEl
+      : shellEl.querySelector('.cp-launcher') || shellEl;
+    var r = target.getBoundingClientRect();
+    return { w: Math.max(0, Math.round(r.width)), h: Math.max(0, Math.round(r.height)) };
+  }
+
+  function clampPos(left, top, size) {
+    var s = size || measureCurrentSize();
+    var maxLeft = Math.max(0, window.innerWidth - s.w);
+    var maxTop = Math.max(0, window.innerHeight - s.h);
+    return {
+      left: Math.min(Math.max(0, Math.round(left)), maxLeft),
+      top: Math.min(Math.max(0, Math.round(top)), maxTop),
+    };
+  }
+
+  function applyPos() {
+    if (!hostEl) return;
+    if (pos) {
+      hostEl.style.left = pos.left + 'px';
+      hostEl.style.top = pos.top + 'px';
+      hostEl.style.right = 'auto';
+    } else {
+      hostEl.style.left = '';
+      hostEl.style.top = DEFAULT_TOP + 'px';
+      hostEl.style.right = DEFAULT_RIGHT + 'px';
+    }
+    if (shellEl) {
+      shellEl.style.setProperty('--cp-pos-left', pos ? pos.left + 'px' : 'auto');
+      shellEl.style.setProperty('--cp-pos-top', (pos ? pos.top : DEFAULT_TOP) + 'px');
+      shellEl.style.setProperty('--cp-pos-right', pos ? 'auto' : DEFAULT_RIGHT + 'px');
+    }
+  }
+
+  function restorePosition() {
+    if (!pos) {
+      var saved = readSavedPos();
+      if (saved) {
+        pos = saved;
+        posSource = 'storage';
+      }
+    }
+    if (pos) {
+      var c = clampPos(pos.left, pos.top);
+      if (c.left !== pos.left || c.top !== pos.top) {
+        pos = c;
+        posSource = 'clamped';
+        savePos(pos);
+      }
+      applyPos();
+    } else {
+      applyPos();
+    }
+  }
+
+  var DRAG_BLOCK_SELECTOR = 'button, input, textarea, select, option, a, label, iframe, ' +
+    '[contenteditable="true"], [data-no-drag], [data-role="launcher"], [role="button"], [role="tab"], .cp-url-pane';
+
+  function isDragBlocked(node) {
+    try {
+      return !!(node.matches && node.matches(DRAG_BLOCK_SELECTOR));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function onDragMove(ev) {
+    if (!drag || ev.pointerId !== drag.pointerId) return;
+    var dx = ev.clientX - drag.startX;
+    var dy = ev.clientY - drag.startY;
+    if (!drag.active) {
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      drag.active = true;
+      dragInfo.active = true;
+      if (shellEl) {
+        shellEl.classList.add('cp-dragging');
+        try { shellEl.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      }
+      var sel = window.getSelection && window.getSelection();
+      if (sel && sel.removeAllRanges) {
+        try { sel.removeAllRanges(); } catch (e) { /* ignore */ }
+      }
+    }
+    if (ev.cancelable) ev.preventDefault();
+    var next = clampPos(drag.origLeft + dx, drag.origTop + dy, drag.size);
+    dragInfo.lastDx = Math.round(next.left - drag.origLeft);
+    dragInfo.lastDy = Math.round(next.top - drag.origTop);
+    pos = next;
+    applyPos();
+  }
+
+  function finishDrag(ev) {
+    if (!drag) return;
+    if (ev && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId) return;
+    var wasActive = drag.active;
+    var pid = drag.pointerId;
+    window.removeEventListener('pointermove', onDragMove, true);
+    window.removeEventListener('pointerup', finishDrag, true);
+    window.removeEventListener('pointercancel', finishDrag, true);
+    if (shellEl) {
+      shellEl.classList.remove('cp-dragging');
+      try { shellEl.releasePointerCapture(pid); } catch (e) { /* ignore */ }
+    }
+    if (wasActive) {
+      dragInfo.active = false;
+      dragInfo.count += 1;
+      if (pos) {
+        savePos(pos);
+        posSource = 'drag';
+      }
+      suppressClickUntil = now() + 60;
+    }
+    drag = null;
+  }
+
+  function onPointerDown(ev) {
+    if (ev.button !== 0 || ev.isPrimary === false) return;
+    if (drag) return;
+    var path = typeof ev.composedPath === 'function' ? ev.composedPath() : [ev.target];
+    var inWindow = false;
+    for (var i = 0; i < path.length; i++) {
+      var node = path[i];
+      if (!node || node.nodeType !== 1) continue;
+      if (isDragBlocked(node)) return;
+      if (node.classList && node.classList.contains('cp-window')) {
+        inWindow = true;
+        break;
+      }
+    }
+    if (!inWindow || !shellEl) return;
+    var r = (shellEl.querySelector('.cp-window') || shellEl).getBoundingClientRect();
+    drag = {
+      pointerId: ev.pointerId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      origLeft: r.left,
+      origTop: r.top,
+      size: { w: Math.round(r.width), h: Math.round(r.height) },
+      active: false,
+    };
+    window.addEventListener('pointermove', onDragMove, true);
+    window.addEventListener('pointerup', finishDrag, true);
+    window.addEventListener('pointercancel', finishDrag, true);
+  }
+
+  function onSuppressClick(ev) {
+    if (now() < suppressClickUntil) {
+      ev.stopPropagation();
+      ev.preventDefault();
+    }
+  }
+
+  function onWindowResize() {
+    if (!pos) return;
+    var c = clampPos(pos.left, pos.top);
+    if (c.left !== pos.left || c.top !== pos.top) {
+      pos = c;
+      posSource = 'clamped';
+      savePos(pos);
+      applyPos();
+    }
+  }
+
+  function bindWindowListeners() {
+    if (windowBound) return;
+    windowBound = true;
+    window.addEventListener('message', onWindowMessage);
+    window.addEventListener('resize', onWindowResize);
+    document.addEventListener('securitypolicyviolation', onCspViolation);
+  }
+
   function escapeHtml(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
@@ -375,16 +958,19 @@
       tabsEl = null;
       bodyEl = null;
       activePane = null;
+      uiRefs = {};
     }
     hostEl = document.createElement('div');
     hostEl.id = HOST_ID;
     hostEl.setAttribute('data-codex-plugins', 'host');
-    hostEl.style.cssText = 'position:fixed;top:52px;right:12px;z-index:2147483000;pointer-events:none;';
+    hostEl.style.cssText = 'position:fixed;top:' + DEFAULT_TOP + 'px;right:' + DEFAULT_RIGHT + 'px;z-index:2147483000;pointer-events:none;';
     shadow = hostEl.attachShadow({ mode: 'open' });
     shadow.appendChild(buildShell());
     shellEl = shadow.querySelector('.cp-shell');
     tabsEl = shadow.querySelector('.cp-tabs');
     bodyEl = shadow.querySelector('.cp-body');
+    shadow.addEventListener('pointerdown', onPointerDown);
+    shadow.addEventListener('click', onSuppressClick, true);
     shellEl.classList.toggle('cp-minimized', state.minimized);
     var launcher = shadow.querySelector('[data-role="launcher"]');
     launcher.addEventListener('click', function () {
@@ -403,6 +989,7 @@
       setMinimized(true);
     });
     document.body.appendChild(hostEl);
+    restorePosition();
     state.mountCount += 1;
     state.lastMountAt = now();
     if (activeId && plugins.has(activeId)) {
@@ -460,7 +1047,9 @@
 
   function getRect() {
     if (!hostEl || !hostEl.isConnected) return null;
-    var target = shellEl && !state.minimized ? shellEl.querySelector('.cp-window') || shellEl : shellEl;
+    var target = !state.minimized
+      ? (shellEl && shellEl.querySelector('.cp-window')) || shellEl
+      : (shellEl && shellEl.querySelector('.cp-launcher')) || shellEl;
     var r = target.getBoundingClientRect();
     var cs = window.getComputedStyle(hostEl);
     return {
@@ -475,6 +1064,7 @@
       position: cs.position,
       topCss: cs.top,
       rightCss: cs.right,
+      leftCss: cs.left,
       zIndex: cs.zIndex,
     };
   }
@@ -483,6 +1073,25 @@
     if (!activePane || !activePane.el || !activePane.el.shadowRoot) return '';
     var root = activePane.el.shadowRoot.querySelector('.cp-plugin-root');
     return root ? String(root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  }
+
+  function uiSnapshot() {
+    var out = {};
+    Object.keys(uiStates).forEach(function (pid) {
+      var s = uiStates[pid];
+      out[pid] = {
+        url: s.url,
+        requestedMode: s.requestedMode,
+        appliedMode: s.appliedMode,
+        status: s.status,
+        error: s.error,
+        fallbackReason: s.fallbackReason,
+        loaded: s.loaded,
+        violations: s.violations,
+        at: s.at,
+      };
+    });
+    return out;
   }
 
   function getState() {
@@ -499,6 +1108,19 @@
           radius: shellEl.style.getPropertyValue('--cp-radius') || null,
         }
       : null;
+    var services = [];
+    order.forEach(function (id) {
+      var d = plugins.get(id) || {};
+      if (d.service || d.ui) {
+        services.push({
+          id: id,
+          baseUrl: d.service ? d.service.baseUrl || null : null,
+          allow: d.service ? (d.service.allow || []).slice() : [],
+          uiUrl: d.ui ? d.ui.url || null : null,
+          uiMode: d.ui ? d.ui.mode || 'auto' : null,
+        });
+      }
+    });
     return {
       version: VERSION,
       mounted: !!(hostEl && hostEl.isConnected),
@@ -521,6 +1143,20 @@
       shell: shellInfo,
       rect: getRect(),
       text: readText(),
+      bridge: {
+        queued: bridgeStats.queued,
+        resolved: bridgeStats.resolved,
+        failed: bridgeStats.failed,
+        pending: pendingRequests.length,
+        inflight: inflightRequests.size,
+        lastError: bridgeStats.lastError ? Object.assign({}, bridgeStats.lastError) : null,
+      },
+      ui: uiSnapshot(),
+      services: services,
+      violations: violations.slice(),
+      frameMessages: frameMessages.slice(),
+      position: pos ? { left: pos.left, top: pos.top, source: posSource } : { left: null, top: null, source: 'default' },
+      drag: { count: dragInfo.count, active: dragInfo.active, lastDx: dragInfo.lastDx, lastDy: dragInfo.lastDy },
     };
   }
 
@@ -528,6 +1164,7 @@
   window[API] = {
     version: VERSION,
     registerPlugin: registerPlugin,
+    configurePlugin: configurePlugin,
     pushData: pushData,
     select: select,
     minimize: function () {
@@ -539,6 +1176,8 @@
       if (activeId) ensurePane(activeId);
     },
     ensureMounted: ensureMounted,
+    drainRequests: drainRequests,
+    resolveRequest: resolveRequest,
     getState: getState,
     list: function () {
       return order.map(function (id) {
@@ -549,6 +1188,7 @@
   };
 
   function boot() {
+    bindWindowListeners();
     startObserver();
     ensureMounted();
   }

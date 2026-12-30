@@ -1,0 +1,31 @@
+{
+  "id": "mcp-service",
+  "name": "MCP 服务",
+  "version": "1.0.0",
+  "icon": "🔗",
+  "description": "示例插件：plugin.json 的 service 段声明本地 MCP HTTP 服务（baseUrl / healthPath / allow 白名单 / dataSources），Node 侧轮询推送并转发面板请求。",
+  "entry": "panel.js",
+  "appearance": {
+    "theme": "light",
+    "accent": "#0ea5e9",
+    "radius": 16,
+    "width": 360
+  },
+  "service": {
+    "baseUrl": "http://127.0.0.1:23102",
+    "healthPath": "/api/health",
+    "healthIntervalMs": 3000,
+    "allow": [
+      "GET /api/*",
+      "POST /api/echo"
+    ],
+    "timeoutMs": 8000,
+    "dataSources": [
+      {
+        "id": "items",
+        "path": "/api/items",
+        "intervalMs": 3000
+      }
+    ]
+  }
+}
